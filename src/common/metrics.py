@@ -2,21 +2,32 @@
 
 import time
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, Optional
 from threading import Lock
 
 
 class MetricsCollector:
-    def __init__(self):
+    def __init__(self, max_counter_value: Optional[int] = None):
         self._lock = Lock()
         self._counters: Dict[str, int] = defaultdict(int)
         self._gauges: Dict[str, float] = {}
         self._histograms: Dict[str, List[float]] = defaultdict(list)
         self._timers: Dict[str, float] = {}
+        self._max_counter_value = max_counter_value
 
     def increment(self, metric: str, value: int = 1) -> None:
         with self._lock:
-            self._counters[metric] += value
+            next_value = self._counters[metric] + value
+            if (
+                self._max_counter_value is not None
+                and next_value > self._max_counter_value
+            ):
+                raise OverflowError(
+                    f"Counter {metric!r} value {next_value} exceeds "
+                    "configured maximum "
+                    f"{self._max_counter_value}"
+                )
+            self._counters[metric] = next_value
 
     def gauge(self, metric: str, value: float) -> None:
         with self._lock:
@@ -34,7 +45,7 @@ class MetricsCollector:
         with self._lock:
             if metric in self._timers:
                 duration = time.time() - self._timers.pop(metric)
-                self.observe(metric, duration)
+                self._histograms[metric].append(duration)
                 return duration
         return 0.0
 
@@ -43,8 +54,14 @@ class MetricsCollector:
             return {
                 "counters": dict(self._counters),
                 "gauges": dict(self._gauges),
-                "histograms": {k: {"count": len(v), "sum": sum(v), "avg": sum(v) / len(v) if v else 0}
-                               for k, v in self._histograms.items()},
+                "histograms": {
+                    k: {
+                        "count": len(v),
+                        "sum": sum(v),
+                        "avg": sum(v) / len(v) if v else 0,
+                    }
+                    for k, v in self._histograms.items()
+                },
             }
 
 
